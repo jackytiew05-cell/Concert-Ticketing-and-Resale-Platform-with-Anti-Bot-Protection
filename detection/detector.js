@@ -16,7 +16,7 @@ function createDetector(options = {}) {
   const now = options.now || (() => Date.now());
 
   const attempts = new Map();  // identityKey -> number[] (timestamps)
-  const cooldowns = new Map(); // identityKey -> cooldown end timestamp
+  const cooldowns = new Map(); // identityKey -> { end, why }
   const ipDevices = new Map(); // ip -> Set of identity keys (info only)
 
   function identityOf(req) {
@@ -43,9 +43,10 @@ function createDetector(options = {}) {
     }
     const sharedNetwork = req.ip ? ipDevices.get(req.ip).size > 1 : false;
 
-    const cooldownEnd = cooldowns.get(key);
-    if (cooldownEnd && t < cooldownEnd) {
-      reasons.push(`cooldown active for ${Math.ceil((cooldownEnd - t) / 1000)}s after repeated attempts`);
+    const active = cooldowns.get(key);
+    const cooldownEnd = active && t < active.end ? active.end : 0;
+    if (cooldownEnd) {
+      reasons.push(`cooldown active for ${Math.ceil((cooldownEnd - t) / 1000)}s ${active.why}`);
     }
 
     if (recent.length > config.maxAttemptsPerWindow) {
@@ -60,9 +61,16 @@ function createDetector(options = {}) {
 
     // Start (or keep) a cooldown. Don't extend an active one on every retry,
     // so a real fan who mashed the button is not locked out forever.
-    const end = cooldownEnd && t < cooldownEnd ? cooldownEnd : t + config.cooldownMs;
-    cooldowns.set(key, end);
+    const end = cooldownEnd || t + config.cooldownMs;
+    if (!cooldownEnd) cooldowns.set(key, { end, why: 'after repeated attempts' });
     return { decision: 'cooldown', reasons, retryAfterMs: end - t, sharedNetwork };
+  }
+
+  // Call after a ticket is reserved: the same device/session waits before
+  // booking again. Never keyed on IP, so other fans on the Wi-Fi are unaffected.
+  function recordBooking(req = {}) {
+    const t = req.timestamp ?? now();
+    cooldowns.set(identityOf(req), { end: t + config.cooldownMs, why: 'after a successful booking' });
   }
 
   function reset() {
@@ -71,7 +79,7 @@ function createDetector(options = {}) {
     ipDevices.clear();
   }
 
-  return { evaluate, reset, config };
+  return { evaluate, recordBooking, reset, config };
 }
 
 module.exports = { createDetector, DEFAULT_CONFIG };
