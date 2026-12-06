@@ -12,8 +12,21 @@ Requires Node.js 18+.
 cd backend
 npm install
 npm start        # http://localhost:3001
-npm test         # 11 targeted tests
+npm test         # Run separately or after stopping npm start
 ```
+
+The server reads `PORT` if you need a different port. Stock and detection state
+live in one server process. Restart it to reset the demo to five tickets.
+
+Check availability and try a booking:
+
+```bash
+curl -s http://127.0.0.1:3001/event
+curl -s http://127.0.0.1:3001/book -H 'Content-Type: application/json' -d '{"userId":"fan-1"}'
+```
+
+Repeating the booking immediately returns a cooldown with the same remaining
+stock.
 
 ---
 
@@ -40,11 +53,12 @@ Attempts to reserve one ticket for a user.
 **Request body**
 ```json
 {
-  "userId": "string | null"
+  "userId": "fan-1"
 }
 ```
 
-- Send the authenticated user's ID string, or `null` for anonymous.
+- Send a non-empty demo user ID string. Use a different ID for each fan in the shared Wi-Fi demo.
+- Omit `userId` or send `null` for an anonymous request. The demo does not authenticate IDs.
 
 **Responses**
 
@@ -54,17 +68,15 @@ Attempts to reserve one ticket for a user.
 | Rate-limited / bot detected | `429` | `"cooldown"` |
 | No tickets left | `200` | `"sold_out"` |
 
-**Response body (all cases)**
-```json
-{
-  "status": "booked" | "cooldown" | "sold_out",
-  "remaining": 4,
-  "reasons": []
-}
-```
+**Fields in each booking outcome**
 
+- `status` — one of `booked`, `cooldown`, or `sold_out`.
 - `remaining` — tickets still available after this response.
 - `reasons` — empty array on success; human-readable explanation on `cooldown` or `sold_out`.
+
+Invalid JSON or an invalid `userId` returns `400`. A body with an unsupported
+media type returns `415`. An invalid detector result returns `503`. These
+responses leave stock unchanged.
 
 **Example — successful booking**
 ```json
@@ -87,6 +99,21 @@ Attempts to reserve one ticket for a user.
 
 ---
 
+## Connect the frontend
+
+Once the frontend is in the checkout, serve it from the repo root with
+`python3 -m http.server 4173 --bind 127.0.0.1 --directory frontend`.
+The backend allows browser requests from `http://127.0.0.1:4173` and
+`http://localhost:4173`.
+
+For live mode, set `mode` to `"live"` and `apiBase` to
+`"http://127.0.0.1:3001"` in `frontend/config.mjs`. Set
+`getBookPayload` to return a stable demo ID, for example
+`() => ({ userId: "fan-1" })`. The frontend's default `{}` payload
+uses the detector's anonymous rules.
+
+---
+
 ## Detection function signature
 
 For Aanandha to integrate additional signals:
@@ -102,7 +129,7 @@ assess(ip: string, userId: string | null, nowMs?: number)
 - After a successful reservation, call `recordBooking(userId)` to start the per-user cooldown.
 
 ```js
-recordBooking(userId: string, nowMs?: number): void
+recordBooking(userId: string | null, nowMs?: number): void
 ```
 
 **Current rules**
@@ -113,7 +140,9 @@ recordBooking(userId: string, nowMs?: number): void
 | IP burst (distinct accounts) | 10 accounts | 60 seconds |
 | Anonymous IP burst | 3 attempts | 60 seconds |
 
-Shared Wi-Fi (many real users, same IP) stays under the IP burst threshold and is never penalised on its own.
+The shared Wi-Fi demo uses distinct user IDs below the IP burst threshold.
+The current detector can still cool down a shared IP if it reaches the IP burst
+threshold, including after three anonymous attempts in a minute.
 
 ---
 

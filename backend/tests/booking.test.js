@@ -21,10 +21,9 @@ beforeEach(() => {
 });
 
 // ── helpers ───────────────────────────────────────────────────────────────────
-function book(userId, ip = "1.2.3.4") {
+function book(userId) {
   return request(app)
     .post("/book")
-    .set("x-forwarded-for", ip)
     .send({ userId });
 }
 
@@ -58,21 +57,19 @@ describe("POST /book — normal booking", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe("POST /book — shared Wi-Fi", () => {
   test("multiple distinct users on same IP are all allowed", async () => {
-    const sharedIp = "192.168.1.1";
-    // 9 distinct users — all under the IP_BURST_LIMIT of 10
+    // These requests share the same loopback address.
     const results = [];
     for (let i = 1; i <= 5; i++) {
-      const res = await book(`wifi-user-${i}`, sharedIp);
+      const res = await book(`wifi-user-${i}`);
       results.push(res.body.status);
     }
     // All 5 tickets booked; none should be cooldown
     expect(results.every((s) => s === "booked")).toBe(true);
   });
 
-  test("shared Wi-Fi alone does NOT trigger cooldown", async () => {
-    const sharedIp = "10.0.0.1";
+  test("distinct users under the IP burst limit are not cooled down", async () => {
     for (let i = 1; i <= 9; i++) {
-      const res = await book(`fan-${i}`, sharedIp);
+      const res = await book(`fan-${i}`);
       // Each unique user should be allowed (stock permitting or sold_out, not cooldown)
       expect(res.body.status).not.toBe("cooldown");
     }
@@ -127,6 +124,53 @@ describe("POST /book — sold out", () => {
     await book("b-6");
     await book("b-7");
     expect(store.getRemaining()).toBe(0);
+  });
+
+  test("concurrent booking attempts reserve exactly five tickets", async () => {
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, index) => book(`concurrent-fan-${index}`)),
+    );
+    const booked = results.filter((res) => res.body.status === "booked");
+    const soldOut = results.filter((res) => res.body.status === "sold_out");
+
+    expect(booked.map((res) => res.body.remaining).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
+    expect(soldOut.map((res) => res.body.remaining)).toEqual([0, 0, 0]);
+    expect(store.getRemaining()).toBe(0);
+  });
+});
+
+describe("Frontend booking requests", () => {
+  test("allows the local frontend's JSON preflight and booking request", async () => {
+    const origin = "http://127.0.0.1:4173";
+    const preflight = await request(app)
+      .options("/book")
+      .set("Origin", origin)
+      .set("Access-Control-Request-Method", "POST")
+      .set("Access-Control-Request-Headers", "content-type");
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers["access-control-allow-origin"]).toBe(origin);
+    expect(preflight.headers["access-control-allow-methods"]).toMatch(/POST/);
+    expect(preflight.headers["access-control-allow-headers"]).toMatch(/content-type/i);
+
+    const response = await request(app).post("/book").set("Origin", origin).send({});
+    expect(response.status).toBe(200);
+    expect(response.headers["access-control-allow-origin"]).toBe(origin);
+    expect(response.body).toEqual({ status: "booked", remaining: 4, reasons: [] });
+  });
+
+  test.each([[{ userId: 123 }], [{ userId: " " }], [[]]])(
+    "rejects an invalid booking body %j without reserving stock",
+    async (body) => {
+      const response = await request(app).post("/book").send(body);
+      expect(response.status).toBe(400);
+      expect(store.getRemaining()).toBe(5);
+    },
+  );
+
+  test("does not reserve stock for a non-JSON request body", async () => {
+    const response = await request(app).post("/book").type("text").send("fan-1");
+    expect(response.status).toBe(415);
+    expect(store.getRemaining()).toBe(5);
   });
 });
 

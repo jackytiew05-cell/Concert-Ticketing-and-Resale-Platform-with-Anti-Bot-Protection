@@ -14,7 +14,31 @@ const { concert, reserveTicket, getRemaining } = require("./store");
 const { assess, recordBooking } = require("./detection");
 
 const app = express();
+const frontendOrigins = new Set(["http://127.0.0.1:4173", "http://localhost:4173"]);
+
+app.use((req, res, next) => {
+  const origin = req.get("Origin");
+  res.vary("Origin");
+  res.set("Cache-Control", "no-store");
+  if (frontendOrigins.has(origin)) {
+    res.set("Access-Control-Allow-Origin", origin);
+  }
+  next();
+});
+
+app.options(["/event", "/book"], (_req, res) => {
+  res.set("Access-Control-Allow-Methods", "GET, POST");
+  res.set("Access-Control-Allow-Headers", "Content-Type");
+  res.status(204).end();
+});
+
 app.use(express.json());
+app.use((error, _req, res, next) => {
+  if (error.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Request body must be valid JSON." });
+  }
+  return next(error);
+});
 
 // ── GET /event ────────────────────────────────────────────────────────────────
 app.get("/event", (_req, res) => {
@@ -25,28 +49,47 @@ app.get("/event", (_req, res) => {
 /**
  * Request body
  * {
- *   userId: string | null   // authenticated user ID; send null for anonymous
+ *   userId?: string | null  // demo user ID; omit or send null for anonymous
  * }
  */
 app.post("/book", (req, res) => {
-  const userId = req.body?.userId ?? null;
-  const ip =
-    req.headers["x-forwarded-for"]?.split(",")[0].trim() ||
-    req.socket.remoteAddress ||
-    "unknown";
+  const hasBody = req.get("Transfer-Encoding") || Number(req.get("Content-Length")) > 0;
+  if (hasBody && !req.is("application/json")) {
+    return res.status(415).json({ error: "Send the booking body as application/json." });
+  }
 
-  // 1. Run detection before touching stock
-  const { decision, reasons } = assess(ip, userId);
-
-  if (decision === "cooldown") {
-    return res.status(429).json({
-      status: "cooldown",
-      remaining: getRemaining(),
-      reasons,
+  const body = req.body ?? {};
+  const userId = body.userId ?? null;
+  if (
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    (userId !== null && (typeof userId !== "string" || !userId.trim()))
+  ) {
+    return res.status(400).json({
+      error: "Expected a JSON object with an optional non-empty userId or null.",
     });
   }
 
-  // 2. Try to reserve a ticket
+  // Express uses the socket address when proxy trust is disabled.
+  const assessment = assess(req.ip || "unknown", userId);
+  if (
+    !assessment ||
+    (assessment.decision !== "allow" && assessment.decision !== "cooldown") ||
+    !Array.isArray(assessment.reasons) ||
+    assessment.reasons.some((reason) => typeof reason !== "string")
+  ) {
+    return res.status(503).json({ error: "Booking decision unavailable." });
+  }
+
+  if (assessment.decision === "cooldown") {
+    return res.status(429).json({
+      status: "cooldown",
+      remaining: getRemaining(),
+      reasons: assessment.reasons,
+    });
+  }
+
+  // The stock check and decrement are synchronous inside reserveTicket().
   const reserved = reserveTicket();
 
   if (!reserved) {
