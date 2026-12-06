@@ -146,11 +146,18 @@ threshold, including after three anonymous attempts in a minute.
 
 ---
 
+## Bot attack demo
+
+Start the backend with the live monitor (`set TG_MONITOR=1&& npm start` in Command Prompt, or `$env:TG_MONITOR=1; npm start` in PowerShell), open http://127.0.0.1:4174, then run `node detection/bot-sim.js` from the repo root in a second terminal. Real fans on the same Wi-Fi are let through; script bots are blocked with reasons. This needs `backend/server.js` to load `../detection/assess` in place of `./detection`. See `detection/README.md`.
+
+---
+
 ## Ownership
 
 | Slice | Branch | Owner |
 |---|---|---|
-| Backend API, stock, detection | `feat/booking` | Jacky |
+| Backend API, stock | `feat/booking` | Jacky |
+| Bot detection, bot simulator, live monitor | `feat/detection` | Aanandha |
 | Event page, Book button, stock display | `feat/frontend` | Yikai |
 | E2E fixtures, demo script | `test/demo` | Justin |
 
