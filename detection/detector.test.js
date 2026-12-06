@@ -96,3 +96,68 @@ test('config can be overridden for the demo', () => {
   assert.equal(d.evaluate({ deviceId: 'x' }).decision, 'allow');
   assert.equal(d.evaluate({ deviceId: 'x' }).decision, 'cooldown');
 });
+
+// ── Bot signals ──────────────────────────────────────────────────────────────
+const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36';
+const BROWSER = { 'user-agent': CHROME, 'accept-language': 'en', 'sec-fetch-mode': 'cors' };
+
+test('a script user agent is blocked as a bot on the first request', () => {
+  const d = createDetector();
+  const r = d.evaluate({ ip: SHARED_IP, sessionId: 'b1', headers: { 'User-Agent': 'python-requests/2.31.0' } });
+  assert.equal(r.decision, 'cooldown');
+  assert.equal(r.bot, true);
+  assert.match(r.reasons[0], /automation tool/);
+});
+
+test('a blocked bot stays blocked when it switches to a new id', () => {
+  const d = createDetector();
+  d.evaluate({ ip: SHARED_IP, sessionId: 'b1', headers: { 'user-agent': 'curl/8.4' } });
+  const r = d.evaluate({ ip: SHARED_IP, sessionId: 'b2', headers: { 'user-agent': 'curl/8.4' } });
+  assert.equal(r.bot, true);
+  assert.match(r.reasons[0], /blocked as a bot/);
+});
+
+test('a copied browser user agent without browser headers is a bot', () => {
+  const d = createDetector();
+  const r = d.evaluate({ ip: SHARED_IP, sessionId: 'b1', headers: { 'user-agent': CHROME } });
+  assert.equal(r.bot, true);
+  assert.match(r.reasons[0], /missing headers/);
+});
+
+test('real fans on the same Wi-Fi are not blocked while a bot is', () => {
+  const d = createDetector();
+  for (let i = 0; i < 10; i++) d.evaluate({ ip: SHARED_IP, sessionId: `bot-${i}`, headers: { 'user-agent': 'python-requests/2' } });
+  const fan = d.evaluate({ ip: SHARED_IP, sessionId: 'alice', headers: BROWSER });
+  assert.equal(fan.decision, 'allow');
+  assert.equal(fan.bot, false);
+});
+
+test('one browser cycling through ids at machine speed is refused', () => {
+  const clock = fakeClock();
+  const d = createDetector({ now: clock.now });
+  const results = [];
+  for (let i = 0; i < 6; i++) {
+    results.push(d.evaluate({ ip: SHARED_IP, sessionId: `acct-${i}`, headers: BROWSER }).decision);
+    clock.advance(100);
+  }
+  assert.deepEqual(results, ['allow', 'allow', 'allow', 'allow', 'cooldown', 'cooldown']);
+});
+
+test('fans with identical phones on one Wi-Fi a few seconds apart are allowed', () => {
+  const clock = fakeClock();
+  const d = createDetector({ now: clock.now });
+  for (let i = 0; i < 10; i++) {
+    assert.equal(d.evaluate({ ip: SHARED_IP, sessionId: `fan-${i}`, headers: BROWSER }).decision, 'allow');
+    clock.advance(1_000);
+  }
+});
+
+test('every attempt is reported to monitor listeners', () => {
+  const d = createDetector();
+  const seen = [];
+  d.onEvent((e) => seen.push(e.label));
+  d.evaluate({ ip: SHARED_IP, sessionId: 'alice', headers: BROWSER });
+  d.evaluate({ ip: SHARED_IP, sessionId: 'b', headers: { 'user-agent': 'curl/8' } });
+  assert.deepEqual(seen, ['fan', 'bot']);
+  assert.equal(d.recentEvents().length, 2);
+});
