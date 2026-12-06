@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0b0c">
+    <title>TicketGuard | Concert booking</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          TicketGuard
+        </div>
+        <span class="api-mode" id="api-mode" hidden></span>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero" aria-labelledby="event-name">
+        <img class="hero-image" src="./concert.webp" width="1536" height="1024" alt="" fetchpriority="high">
+        <div class="hero-content">
+          <p class="event-type">Concert</p>
+          <h1 id="event-name">Loading event…</h1>
+        </div>
+      </section>
+
+      <div class="booking-grid">
+        <section class="panel" aria-labelledby="tickets-title">
+          <div class="panel-header">
+            <h2 id="tickets-title">Ticket availability</h2>
+            <button type="button" class="refresh-button" id="refresh-button">Refresh stock</button>
+          </div>
+          <div class="ticket-row">
+            <p class="stock" aria-live="polite" aria-atomic="true">
+              <strong id="stock-count">–</strong>
+              <span id="stock-label">Tickets remaining</span>
+            </p>
+            <button type="button" class="book-button" id="book-button" disabled>
+              <span id="book-label">Book ticket</span><span class="book-arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="alerts-title">
+          <div class="panel-header">
+            <h2 id="alerts-title">Booking alerts</h2>
+          </div>
+          <div class="alert" id="alert" data-state="idle" role="status" aria-atomic="true">
+            <span class="alert-icon" id="alert-icon" aria-hidden="true">•</span>
+            <div class="alert-copy">
+              <p class="alert-title" id="alert-title">Loading ticket availability…</p>
+              <p class="alert-detail" id="alert-detail" hidden></p>
+              <ul class="alert-reasons" id="alert-reasons" hidden></ul>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="demo-controls" id="demo-controls" hidden>
+        <label for="mock-scenario">Mock scenario</label>
+        <select id="mock-scenario" aria-describedby="mock-help">
+          <option value="normal">Normal fan</option>
+          <option value="shared-wifi">Shared Wi-Fi</option>
+          <option value="repeated">Suspicious repeated attempts</option>
+        </select>
+        <p id="mock-help">Reload the page to reset mock stock.</p>
+      </div>
+      <noscript><p>Enable JavaScript to view ticket availability and book.</p></noscript>
+    </main>
+  </body>
+</html>
